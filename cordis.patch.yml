@@ -1,0 +1,50 @@
+# dsh-file-apps-cache — 让交付物右键的「打开方式」既快又全。
+#
+# 要修的现象：右键任何交付物必弹 toast「操作失败，请重试」，且菜单里「打开方式」是空的。
+#
+# 根因：Host 的 sessionController.fileApplications 每次都现起一个 powershell.exe，Add-Type
+# 编译 11KB C#、枚举 Shell 关联、逐个抽 32px 图标转 base64，实测 950-1250 ms；而
+# client-ui-context-menu 给 provider 的截止时间是硬编码 1000 ms。骑线即超时 → abort →
+# notify(failed) → toast，超时同时把这个 provider 的 items 一起废掉 → 菜单项缺失。
+#
+# 本插件的解法：起一个常驻 PowerShell 进程（Add-Type 只编译一次），之后每次查询只是
+# stdin 一行 base64 路径、stdout 一行 JSON —— 实测 43-161 ms。
+# 三层降级：worker → 原始慢路径抢跑 → 扩展名 TTL 缓存。任何一层坏掉都不会再弹 toast。
+- insert:
+    - id: dsh-file-apps-cache
+      name: dsh-file-apps-cache
+      config:
+        # 总开关：false 时插件什么都不做（等价于没装）
+        enabled: true
+        # 常驻 worker 开关。关掉就退回「原始慢路径 + 缓存」，第一次右键仍是空菜单
+        worker: true
+        # 插件 boot 时立即起 worker 并预热（把 1.1 s 的 C# 编译挪到启动期，别留给用户第一次右键）
+        workerEager: true
+        # worker 脚本位置。留空 = 插件目录下的 assets/worker.ps1
+        workerScript: ''
+        # 单次查询最多等 worker 多久（含排队）。正常 43-161 ms，这里只是兜底
+        workerBudgetMs: 800
+        # worker 内部单条查询的硬超时（防止某个畸形路径把进程卡死）
+        workerTimeoutMs: 4000
+        # worker 冷启动预算：C# 编译期实测约 1.1 s，留足余量
+        workerSpawnTimeoutMs: 20000
+        # worker 排队上限，超过就拒绝并走降级，避免右键风暴把内存堆起来
+        workerMaxQueue: 8
+        # worker 不可用时，原始慢路径结果在缓存里放多久
+        ttlMs: 300000
+        # 空结果（该扩展名无关联）的缓存时长
+        negativeTtlMs: 60000
+        # 缓存条目上限，超出按 LRU 淘汰
+        maxEntries: 64
+        # 降级路径的抢跑预算：必须明显小于 1000（provider 截止时间）
+        missRaceMs: 400
+        # 降级路径里那次慢查询自身的超时
+        fetchTimeoutMs: 8000
+        # 降级路径过期时先给旧值，同时后台刷新
+        staleWhileRevalidate: true
+        # extension（默认，命中率最高）/ path（按完整路径）
+        keyMode: extension
+        # 自证日志：DSH_HOME/logs/file-apps-cache.log（回退 ~/.dsh/logs/）
+        log: true
+        # true = 每次命中都写一行（排障用，平时关掉）
+        logHits: false

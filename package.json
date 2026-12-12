@@ -1,0 +1,28 @@
+{
+  "name": "dsh-file-apps-cache",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "Keep the deliverable context menu fast and complete: run the Windows Shell association query in a persistent PowerShell worker instead of spawning one per right-click (950-1250 ms vs a hard 1000 ms provider deadline).",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22",
+    "dsh": ">=0.2.1-rc.1"
+  },
+  "exports": {
+    ".": "./host/index.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "host/index.js",
+    "assets/worker.ps1",
+    "assets/assoc.cs",
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}
