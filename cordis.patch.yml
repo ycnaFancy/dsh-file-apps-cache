@@ -1,15 +1,18 @@
 # dsh-file-apps-cache — 让交付物右键的「打开方式」既快又全。
 #
-# 要修的现象：右键任何交付物必弹 toast「操作失败，请重试」，且菜单里「打开方式」是空的。
+# 要修的现象：右键交付物时「打开方式」首次打开明显空白/延迟，等不到默认程序和图标。
 #
-# 根因：Host 的 sessionController.fileApplications 每次都现起一个 powershell.exe，Add-Type
-# 编译 11KB C#、枚举 Shell 关联、逐个抽 32px 图标转 base64，实测 950-1250 ms；而
-# client-ui-context-menu 给 provider 的截止时间是硬编码 1000 ms。骑线即超时 → abort →
-# notify(failed) → toast，超时同时把这个 provider 的 items 一起废掉 → 菜单项缺失。
+# 根因：0.3.0-rc.4 里 dsh-api-workspace-files 的 DesktopFiles.applications() 调用实例字段
+# this.fileApplications，其默认实现 nativeFileApplications 每次都现起一个 powershell.exe，
+# Add-Type 编译 C#、枚举 Shell 关联、逐个抽 32px 图标转 base64，实测 950-1250 ms；而
+# dsh-client-ui-open-in-app 首次打开某扩展名的菜单只等 FIRST_ANSWER_WAIT_MS = 300 ms，
+# 等不到就先渲染只有默认行的菜单，等 associations 快照更新后再就地替换。
 #
 # 本插件的解法：起一个常驻 PowerShell 进程（Add-Type 只编译一次），之后每次查询只是
 # stdin 一行 base64 路径、stdout 一行 JSON —— 实测 43-161 ms。
-# 三层降级：worker → 原始慢路径抢跑 → 扩展名 TTL 缓存。任何一层坏掉都不会再弹 toast。
+# 接线：注入 desktopFiles 服务，替换 desktopFiles.fileApplications；applications() 仍由内核
+# 负责 canOpenPath、Host 路径校验与错误映射。
+# 三层降级：worker → 原始慢路径抢跑 → 扩展名 TTL 缓存。
 - insert:
     - id: dsh-file-apps-cache
       name: dsh-file-apps-cache
@@ -36,7 +39,7 @@
         negativeTtlMs: 60000
         # 缓存条目上限，超出按 LRU 淘汰
         maxEntries: 64
-        # 降级路径的抢跑预算：必须明显小于 1000（provider 截止时间）
+        # 降级路径的抢跑预算：超时就先返回 []，原始慢查询继续在后台跑并写入缓存
         missRaceMs: 400
         # 降级路径里那次慢查询自身的超时
         fetchTimeoutMs: 8000

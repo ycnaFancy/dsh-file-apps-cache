@@ -7,9 +7,11 @@ import { fileURLToPath } from 'node:url';
 /**
  * dsh-file-apps-cache
  *
- * 背景（一句话）：Host 的 sessionController.fileApplications 每次都现起一个 powershell.exe，
- * Add-Type 编译 11KB C#、枚举 Shell 文件关联、逐个抽 32px 图标转 base64，实测 950-1250 ms；
- * 而 client-ui-context-menu 给 provider 的截止时间是硬编码 1000 ms。骑线即超时，超时即 toast。
+ * 背景（一句话）：当前内核（0.3.0-rc.4）里由 dsh-api-workspace-files 的 DesktopFiles 服务负责
+ * 文件关联查询；其 applications() 在验证路径后调用实例字段 this.fileApplications，默认是
+ * @deepseek-ai/dsh-native-command 的 nativeFileApplications，每次都现起一个 powershell.exe，
+ * Add-Type 编译 C#、枚举 Shell 文件关联、逐个抽 32px 图标转 base64，实测约 950-1250 ms。
+ * 客户端首次打开某扩展名的菜单只等 300 ms（FIRST_ANSWER_WAIT_MS）。骑线即只显示空的默认行。
  *
  * v0.2.0 的做法（换掉 v0.1.0 的纯 TTL 缓存）：
  *   起一个**常驻** PowerShell 进程，Add-Type 只编译一次，之后每次查询只是 stdin 一行 base64、
@@ -21,17 +23,29 @@ import { fileURLToPath } from 'node:url';
  *   2. worker 不可用 → 原始 fileApplications + missRaceMs 抢跑（超时就先返回 []）
  *   3. 抢跑也超时 → 返回 [] 并把结果留给后台写进扩展名 TTL 缓存，下次命中
  *
- * 为什么 worker 的 C# 是抄来的：assets/assoc.cs 逐字复制 @deepseek-ai/dsh-native-command 的
- * WINDOWS_ASSOCIATIONS，保证返回形状与官方实现完全一致（id/name/default/icon 四项，icon 为
- * data:image/png;base64 或 null）。官方那份的校验规则也照抄，避免把畸形 entry 喂给客户端。
+ * 为什么 worker 的 C# 是抄来的：assets/assoc.cs 取自 @deepseek-ai/dsh-native-command 的
+ * WINDOWS_ASSOCIATIONS 同一套 Shell 接口，保证返回形状与官方实现一致（id/name/default/icon
+ * 四项，icon 为 data:image/png;base64 或 null）。官方那份的校验规则也照抄，避免把畸形 entry
+ * 喂给客户端。
+ *
+ * 兼容性（v0.3.0）：旧内核的服务是 sessionController.fileApplications；0.3.0-rc.4 已移除该方法，
+ * 改为 ctx.desktopFiles（DesktopFiles）。插件现在注入 desktopFiles，并替换其 fileApplications
+ * 实例字段；applications() 仍由内核负责 canOpenPath 检查、Host 路径验证、错误映射与 abort 语义。
  */
 
 const NL = String.fromCharCode(10);
 const CR = String.fromCharCode(13);
 const TIMEOUT = Symbol('dsh-file-apps-cache-timeout');
+/**
+ * Cordis 的服务代理每次读取函数属性都会包一层新的 shadow-method Proxy（createShadowMethod），
+ * 所以 `controller.fileApplications === wrapped` 在真实内核里永远为 false，卸载时恢复不了原值。
+ * proxy[Symbol.for('cordis.original')] 返回被代理的原始服务实例；在原始实例上读写字段，
+ * 身份比较与恢复才是确定的。普通假对象没有这个 symbol，退回对象本身。
+ */
+const CORDIS_ORIGINAL = Symbol.for('cordis.original');
 
-/** cordis 的 Inject 声明：sessionController 就绪后 apply 才会被调用。 */
-export const inject = ['sessionController'];
+/** cordis 的 Inject 声明：desktopFiles 就绪后 apply 才会被调用（0.3.0-rc.4 起）。 */
+export const inject = ['desktopFiles'];
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_WORKER = path.join(HERE, '..', 'assets', 'worker.ps1');
@@ -130,21 +144,28 @@ export function apply(ctx, config = {}) {
   }
   if (ctx === undefined || ctx === null) return;
 
-  let controller;
+  let service;
   try {
-    controller = ctx.sessionController;
+    service = ctx.desktopFiles;
   } catch (error) {
-    trace(logging, 'cannot read sessionController: ' + (error && error.message));
+    trace(logging, 'cannot read desktopFiles: ' + (error && error.message));
     return;
   }
-  if (controller === undefined || controller === null) {
-    trace(logging, 'sessionController unavailable, nothing to do');
+  if (service === undefined || service === null) {
+    trace(logging, 'desktopFiles unavailable, nothing to do');
     return;
+  }
+  let controller = service;
+  try {
+    const raw = service[CORDIS_ORIGINAL];
+    if (raw !== undefined && raw !== null) controller = raw;
+  } catch {
+    /* 非 Cordis 代理：直接操作传入对象 */
   }
 
   const original = controller.fileApplications;
   if (typeof original !== 'function') {
-    trace(logging, 'sessionController.fileApplications is not a function, nothing to wrap');
+    trace(logging, 'desktopFiles.fileApplications is not a function, nothing to wrap');
     return;
   }
   if (original.__dshFileAppsCache === true) {
@@ -449,7 +470,8 @@ export function apply(ctx, config = {}) {
 
   /**
    * worker 查询 + 预算竞速。预算内回不来就返回 TIMEOUT，由调用方决定是给 [] 还是给旧缓存。
-   * 这样即使 worker 还在编译 C#（首次约 1.1 s），右键也不会踩着 1000 ms 的 provider 截止时间。
+   * 当前客户端首次打开某扩展名的菜单只等 300 ms（FIRST_ANSWER_WAIT_MS），之后靠 associations
+   * 快照的就地刷新补齐；worker 在预算内返回可以让列表在菜单打开后很快填好，而不是一直空着。
    */
   function raceWorker(target, onLate) {
     const pending = askWorker(target);
