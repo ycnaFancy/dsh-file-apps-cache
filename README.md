@@ -4,9 +4,9 @@
 
 ## 兼容版本
 
-- 本版本（0.3.0）面向 **DeepSeek Harness 0.3.0-rc.4 及以上**。
-- 0.3.0-rc.4 把文件关联查询移到了 `dsh-api-workspace-files` 的 `DesktopFiles` 服务：插件注入 `desktopFiles`，替换 `desktopFiles.fileApplications`；`applications()` 的 `canOpenPath()`、Host 路径校验、错误映射与 abort 语义仍由内核负责。
-- 旧内核（0.2.x）使用 `sessionController.fileApplications`，请使用本仓库的 0.2.x 版本。
+- 本版本（0.4.0）面向 **DeepSeek Harness 0.4.0-rc.1 起的 0.4.x**（`engines.dsh` 为 `>=0.4.0-rc.1 <0.5.0-0`）。
+- 0.3.0-rc.4 把文件关联查询移到了 `dsh-api-workspace-files` 的 `DesktopFiles` 服务；0.4.0-rc.1 的公开面与内部字段未变：插件注入 `desktopFiles`，替换 `desktopFiles.fileApplications`；`applications({ path }, signal)` 的 `canOpenPath()`、Host 路径校验、错误映射与 abort 语义仍由内核负责，typert 入参仍只有 `path`（没有 `hostId`），客户端 `FIRST_ANSWER_WAIT_MS` 仍为 300 ms。
+- 仍在使用 0.3.0-rc.4 的内核请用本仓库的 0.3.0 版本；0.2.x 内核使用 `sessionController.fileApplications`，请用 0.2.x 版本。
 
 ## 背景
 
@@ -30,6 +30,7 @@ dsh-file-apps-cache/
 ├─ test/harness.mjs          用假 desktopFiles 服务的单元/时序测试
 ├─ test/contract.mjs         对已安装内核的真实契约检查（Cordis + DesktopFiles + app-boot）
 ├─ 项目概览.md
+├─ CHANGELOG.md
 ├─ package.json
 └─ README.md
 ```
@@ -38,7 +39,7 @@ dsh-file-apps-cache/
 
 - Windows 桌面环境。
 - Node.js 22 及以上。
-- DeepSeek Harness 0.3.0-rc.4 及以上（`package.json` 的 `engines.dsh` 为 `>=0.3.0-rc.4`）。
+- DeepSeek Harness 0.4.0-rc.1 至 0.4.x（`package.json` 的 `engines.dsh` 为 `>=0.4.0-rc.1 <0.5.0-0`）。
 
 ## 安装
 
@@ -50,11 +51,13 @@ dsh-file-apps-cache/
 # 仓库内时序测试（不需要 DSH 安装目录）
 node test/harness.mjs
 
-# 真实契约测试：参数为装有 @deepseek-ai 子包的 node_modules 目录
-node test/contract.mjs "D:\Agent\DeepSeek Harness\resources\app\dsh\node_modules\@deepseek-ai"
+# 真实契约测试：参数为装有 @deepseek-ai 子包的 node_modules 目录（须是磁盘上的真实目录；
+# 0.4.0-rc.1 桌面版把包放在 resources/app.asar 的 dsh/node_modules 里，需先提取出来）
+node test/contract.mjs "D:\path\to\dsh\node_modules\@deepseek-ai" 0.4.0-rc.1
+# 第二个参数（或环境变量 DSH_EXPECT_VERSION）可选；不给时只校验内核版本号格式，兼容性由 engines.dsh 判定检查负责
 ```
 
-契约测试覆盖：`engines.dsh` 对当前内核版本的判定、`cordis.patch.yml` 能被 `dsh-app-boot` 解析、真实 Cordis 注册 `dsh-api-workspace-files` 的 `DesktopFiles` 后插件能挂载并替换其 `fileApplications`，以及 `ctx.desktopFiles.applications()` 经真实服务路径返回 worker 结果并在 dispose 后恢复原值。
+契约测试覆盖：`engines.dsh` 对当前内核版本的判定（并拒绝 0.2.x 与 0.3.x 旧线）、`cordis.patch.yml` 能被 `dsh-app-boot` 解析、真实 Cordis 注册 `dsh-api-workspace-files` 的 `DesktopFiles` 后插件能挂载并替换其 `fileApplications`，以及 `ctx.desktopFiles.applications()` 经真实服务路径返回 worker 结果并在 dispose 后恢复原值。
 
 ## 来源说明
 

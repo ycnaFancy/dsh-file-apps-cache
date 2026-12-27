@@ -2,7 +2,7 @@
 #
 # 要修的现象：右键交付物时「打开方式」首次打开明显空白/延迟，等不到默认程序和图标。
 #
-# 根因：0.3.0-rc.4 里 dsh-api-workspace-files 的 DesktopFiles.applications() 调用实例字段
+# 根因：0.3.0-rc.4 起（0.4.0-rc.1 未变）dsh-api-workspace-files 的 DesktopFiles.applications() 调用实例字段
 # this.fileApplications，其默认实现 nativeFileApplications 每次都现起一个 powershell.exe，
 # Add-Type 编译 C#、枚举 Shell 关联、逐个抽 32px 图标转 base64，实测 950-1250 ms；而
 # dsh-client-ui-open-in-app 首次打开某扩展名的菜单只等 FIRST_ANSWER_WAIT_MS = 300 ms，

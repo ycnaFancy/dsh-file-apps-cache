@@ -1,6 +1,7 @@
 // dsh-file-apps-cache contract test: 对已安装的 DSH 内核做真实契约检查。
-// 运行：node test/contract.mjs "<DSH 安装目录>/node_modules/@deepseek-ai"
-// 也可用环境变量 DSH_PACKAGES_ROOT 指定；未指定时打印 SKIP 并以 0 退出。
+// 运行：node test/contract.mjs "<node_modules/@deepseek-ai>" [期望的内核版本]
+// 也可用环境变量 DSH_PACKAGES_ROOT / DSH_EXPECT_VERSION 指定；未指定包目录时打印 SKIP 并以 0 退出。
+// 内核版本不写死：默认只校验语义化版本格式，实际兼容性由下面的 engines.dsh 判定检查。
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
@@ -33,7 +34,13 @@ const boot = await load('dsh-app-boot');
 const manifest = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8'));
 const runtimeVersion = boot.getDshRuntimeVersion();
 console.log('INFO installed DSH runtime version:', runtimeVersion);
-check('installed kernel is 0.3.0-rc.4', runtimeVersion === '0.3.0-rc.4', runtimeVersion);
+const expectedRuntime = process.argv[3] ?? process.env.DSH_EXPECT_VERSION;
+const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+check(
+  expectedRuntime === undefined ? 'installed kernel reports a valid semantic version' : `installed kernel is ${expectedRuntime}`,
+  expectedRuntime === undefined ? SEMVER_RE.test(runtimeVersion) : runtimeVersion === expectedRuntime,
+  runtimeVersion
+);
 
 const compat = boot.evaluatePluginCompatibility(manifest, {}, runtimeVersion);
 check('engines.dsh accepts the installed kernel', compat === undefined, compat === undefined ? manifest.engines.dsh : JSON.stringify(compat.requirements));
@@ -42,6 +49,12 @@ check(
   'engines.dsh rejects the legacy 0.2.x line',
   legacyCompat !== undefined && legacyCompat.requirements['engines.dsh'] === manifest.engines.dsh,
   legacyCompat === undefined ? 'unexpectedly accepted 0.2.9' : JSON.stringify(legacyCompat.requirements)
+);
+const previousLineCompat = boot.evaluatePluginCompatibility(manifest, {}, '0.3.0-rc.4');
+check(
+  'engines.dsh rejects the previous 0.3.x line (use the 0.3.0 release there)',
+  previousLineCompat !== undefined && previousLineCompat.requirements['engines.dsh'] === manifest.engines.dsh,
+  previousLineCompat === undefined ? 'unexpectedly accepted 0.3.0-rc.4' : JSON.stringify(previousLineCompat.requirements)
 );
 
 let patches;

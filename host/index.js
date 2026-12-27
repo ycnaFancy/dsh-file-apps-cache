@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 /**
  * dsh-file-apps-cache
  *
- * 背景（一句话）：当前内核（0.3.0-rc.4）里由 dsh-api-workspace-files 的 DesktopFiles 服务负责
+ * 背景（一句话）：当前内核（0.3.0-rc.4 起，0.4.0-rc.1 复核未变）里由 dsh-api-workspace-files 的 DesktopFiles 服务负责
  * 文件关联查询；其 applications() 在验证路径后调用实例字段 this.fileApplications，默认是
  * @deepseek-ai/dsh-native-command 的 nativeFileApplications，每次都现起一个 powershell.exe，
  * Add-Type 编译 C#、枚举 Shell 文件关联、逐个抽 32px 图标转 base64，实测约 950-1250 ms。
@@ -28,9 +28,11 @@ import { fileURLToPath } from 'node:url';
  * 四项，icon 为 data:image/png;base64 或 null）。官方那份的校验规则也照抄，避免把畸形 entry
  * 喂给客户端。
  *
- * 兼容性（v0.3.0）：旧内核的服务是 sessionController.fileApplications；0.3.0-rc.4 已移除该方法，
+ * 兼容性（v0.3.0 → v0.4.0）：旧内核的服务是 sessionController.fileApplications；0.3.0-rc.4 已移除该方法，
  * 改为 ctx.desktopFiles（DesktopFiles）。插件现在注入 desktopFiles，并替换其 fileApplications
  * 实例字段；applications() 仍由内核负责 canOpenPath 检查、Host 路径验证、错误映射与 abort 语义。
+ * 0.4.0-rc.1 复核：DesktopFiles.applications(request: { path }, signal) 与 fileApplications 字段、
+ * Cordis 4.3.0 的 Symbol.for('cordis.original') 均未变，故 v0.4.0 无需改代码，仅收紧 engines.dsh 与测试。
  */
 
 const NL = String.fromCharCode(10);
